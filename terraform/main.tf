@@ -1,8 +1,11 @@
+
 # ===========================================================================
 # Secure Ubuntu + WireGuard VPN lab: Day 1
-# Two Ubuntu 22.04 servers in your DEFAULT VPC (no custom VPC, NAT gateway or Elastic IP: keeps cost low)
-#   - seclab-vpn: the only server reachable from the internet (SSH from YOUR IP today, WireGuard UDP from Day 3)
-#   - seclab-app: NO inbound from the internet. SSH only from the VPN server.
+# Two Ubuntu 22.04 servers in your DEFAULT VPC.
+# No custom VPC, NAT gateway or Elastic IP.
+#
+# seclab-vpn: VPN gateway and SSH jump host.
+# seclab-app: Private application server, accessible through the VPN.
 # ===========================================================================
 
 # ---------- Network lookups (default VPC) ----------
@@ -28,14 +31,14 @@ data "aws_subnets" "default" {
 }
 
 locals {
-  subnet_id = sort(data.aws_subnets.default.ids)[0]                          # one stable default subnet
+  subnet_id = sort(data.aws_subnets.default.ids)[0]
   wg_cidr   = var.wireguard_allowed_cidr != "" ? var.wireguard_allowed_cidr : var.allowed_cidr
 }
 
 # ---------- Latest Ubuntu 22.04 LTS from Canonical ----------
 data "aws_ami" "ubuntu" {
   most_recent = true
-  owners      = ["099720109477"]                                             # Canonical
+  owners      = ["099720109477"]
 
   filter {
     name   = "name"
@@ -49,18 +52,18 @@ data "aws_ami" "ubuntu" {
 }
 
 # ===========================================================================
-# Firewalls (security groups). Default rule: everything denied unless listed.
+# Firewalls (security groups)
 # ===========================================================================
 
 # ---------- VPN server firewall ----------
 resource "aws_security_group" "vpn" {
   name        = "seclab-vpn-sg"
-  description = "VPN server: SSH from my IP (until Day 3) and WireGuard"
+  description = "VPN server: SSH from my IP and WireGuard"
   vpc_id      = data.aws_vpc.default.id
   tags        = { Name = "seclab-vpn-sg" }
 }
 
-# SSH from YOUR IP only. Remove on Day 3 with public_ssh_enabled = false.
+# SSH from your IP only. Removed after Day 3.
 resource "aws_vpc_security_group_ingress_rule" "vpn_ssh" {
   count             = var.public_ssh_enabled ? 1 : 0
   security_group_id = aws_security_group.vpn.id
@@ -71,7 +74,7 @@ resource "aws_vpc_security_group_ingress_rule" "vpn_ssh" {
   cidr_ipv4         = var.allowed_cidr
 }
 
-# WireGuard (UDP). Nothing listens yet on Day 1; you install it on Day 3.
+# WireGuard UDP ingress.
 resource "aws_vpc_security_group_ingress_rule" "vpn_wireguard" {
   security_group_id = aws_security_group.vpn.id
   description       = "WireGuard VPN"
@@ -81,10 +84,13 @@ resource "aws_vpc_security_group_ingress_rule" "vpn_wireguard" {
   cidr_ipv4         = local.wg_cidr
 }
 
-# Outbound: allow everything (package updates, forwarding VPN traffic)
+# Intentional lab exception:
+# The VPN gateway needs outbound access for package updates and VPN forwarding.
+# Review and restrict this rule before using the configuration in production.
+#trivy:ignore:AWS-0104
 resource "aws_vpc_security_group_egress_rule" "vpn_all" {
   security_group_id = aws_security_group.vpn.id
-  description       = "All outbound"
+  description       = "Intentional lab outbound access"
   ip_protocol       = "-1"
   cidr_ipv4         = "0.0.0.0/0"
 }
@@ -92,12 +98,12 @@ resource "aws_vpc_security_group_egress_rule" "vpn_all" {
 # ---------- App server firewall ----------
 resource "aws_security_group" "app" {
   name        = "seclab-app-sg"
-  description = "App server: reachable ONLY from the VPN server"
+  description = "App server: reachable only from the VPN server"
   vpc_id      = data.aws_vpc.default.id
   tags        = { Name = "seclab-app-sg" }
 }
 
-# SSH only from members of the VPN server's security group (not from any IP address)
+# SSH only from the VPN server security group.
 resource "aws_vpc_security_group_ingress_rule" "app_ssh_from_vpn" {
   security_group_id            = aws_security_group.app.id
   description                  = "SSH from the VPN server only"
@@ -107,22 +113,23 @@ resource "aws_vpc_security_group_ingress_rule" "app_ssh_from_vpn" {
   referenced_security_group_id = aws_security_group.vpn.id
 }
 
-# Ping from the VPN server (handy for testing the tunnel)
+# Ping from the VPN server.
 resource "aws_vpc_security_group_ingress_rule" "app_ping_from_vpn" {
   security_group_id            = aws_security_group.app.id
-  description                  = "ICMP (ping) from the VPN server only"
+  description                  = "ICMP ping from the VPN server only"
   ip_protocol                  = "icmp"
   from_port                    = -1
   to_port                      = -1
   referenced_security_group_id = aws_security_group.vpn.id
 }
 
-# Outbound allowed so the server can download updates and packages.
-# (There is no NAT gateway in the default VPC, so the server keeps a public IP for OUTBOUND traffic only.
-#  With no inbound rule from the internet it cannot be reached from outside: you will prove this in the checks.)
+# Intentional lab exception:
+# The app server needs outbound access to download Ubuntu updates and packages.
+# Review and restrict this rule before using the configuration in production.
+#trivy:ignore:AWS-0104
 resource "aws_vpc_security_group_egress_rule" "app_all" {
   security_group_id = aws_security_group.app.id
-  description       = "All outbound"
+  description       = "Intentional lab outbound access"
   ip_protocol       = "-1"
   cidr_ipv4         = "0.0.0.0/0"
 }
@@ -130,35 +137,14 @@ resource "aws_vpc_security_group_egress_rule" "app_all" {
 # ===========================================================================
 # Servers
 # ===========================================================================
+
 resource "aws_instance" "vpn" {
   ami                         = data.aws_ami.ubuntu.id
   instance_type               = var.instance_type
   subnet_id                   = local.subnet_id
   key_name                    = var.key_name
   vpc_security_group_ids      = [aws_security_group.vpn.id]
-  associate_public_ip_address = true                                         # the VPN server must be reachable
-
-  metadata_options {
-    http_endpoint = "enabled"
-    http_tokens   = "required"                                               # IMDSv2 only
-  }
-
-  root_block_device {
-    volume_size = 10
-    volume_type = "gp3"
-    encrypted   = true                                                       # encrypted disk
-  }
-
-  tags = { Name = "seclab-vpn", Role = "vpn" }
-}
-
-resource "aws_instance" "app" {
-  ami                         = data.aws_ami.ubuntu.id
-  instance_type               = var.instance_type
-  subnet_id                   = local.subnet_id
-  key_name                    = var.key_name
-  vpc_security_group_ids      = [aws_security_group.app.id]
-  associate_public_ip_address = true                                         # outbound only (see comment on app_all)
+  associate_public_ip_address = true
 
   metadata_options {
     http_endpoint = "enabled"
@@ -171,5 +157,34 @@ resource "aws_instance" "app" {
     encrypted   = true
   }
 
-  tags = { Name = "seclab-app", Role = "app" }
+  tags = {
+    Name = "seclab-vpn"
+    Role = "vpn"
+  }
 }
+
+resource "aws_instance" "app" {
+  ami                         = data.aws_ami.ubuntu.id
+  instance_type               = var.instance_type
+  subnet_id                   = local.subnet_id
+  key_name                    = var.key_name
+  vpc_security_group_ids      = [aws_security_group.app.id]
+  associate_public_ip_address = true
+
+  metadata_options {
+    http_endpoint = "enabled"
+    http_tokens   = "required"
+  }
+
+  root_block_device {
+    volume_size = 10
+    volume_type = "gp3"
+    encrypted   = true
+  }
+
+  tags = {
+    Name = "seclab-app"
+    Role = "app"
+  }
+}
+

@@ -21,7 +21,7 @@ terraform {
 provider "aws" {
   region = var.aws_region
 
-  default_tags {                          # added to every taggable resource
+  default_tags { # added to every taggable resource
     tags = {
       Project   = "secure-ubuntu-vpn-lab"
       ManagedBy = "terraform"
