@@ -1,0 +1,36 @@
+---
+# Install security and package auditing utilities
+
+- name: Install security hardening packages
+  ansible.builtin.apt:
+    name: "{{ security_install_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  become: true
+
+- name: Configure core dump security restriction
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/99-security-hardening.conf
+    content: |
+      fs.suid_dumpable = 0
+    owner: root
+    group: root
+    mode: '0644'
+  notify: Apply sysctl security settings
+  become: true
+
+- name: Set secure default umask
+  ansible.builtin.lineinfile:
+    path: /etc/login.defs
+    regexp: '^\s*UMASK\s+'
+    line: "UMASK {{ security_default_umask }}"
+    backup: true
+  become: true
+
+- name: Ensure auditd is enabled and running
+  ansible.builtin.service:
+    name: auditd
+    state: started
+    enabled: true
+  become: true

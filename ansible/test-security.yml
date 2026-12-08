@@ -1,0 +1,7 @@
+---
+- name: Test security hardening role
+  hosts: aws_servers
+  become: true
+
+  roles:
+    - security_hardening

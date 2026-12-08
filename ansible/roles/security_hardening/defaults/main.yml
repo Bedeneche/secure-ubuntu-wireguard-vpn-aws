@@ -1,0 +1,16 @@
+---
+# Security-hardening defaults
+
+security_install_packages:
+  - libpam-tmpdir
+  - apt-listchanges
+  - debsums
+  - apt-show-versions
+  - auditd
+  - aide
+
+security_disable_core_dumps: true
+
+security_default_umask: "027"
+
+

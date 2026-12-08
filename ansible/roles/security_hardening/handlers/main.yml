@@ -1,0 +1,5 @@
+---
+- name: Apply sysctl security settings
+  ansible.builtin.command:
+    cmd: sysctl -p /etc/sysctl.d/99-security-hardening.conf
+  become: true

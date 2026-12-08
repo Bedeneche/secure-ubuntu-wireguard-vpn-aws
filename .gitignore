@@ -1,0 +1,12 @@
+# Terraform: never commit state or local variable files (they can hold secrets)
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
+crash.log
+# keep .terraform.lock.hcl (do NOT ignore it)
+
+# Never commit private keys
+*.pem
+*.key
+ansible/inventory/hosts.ini
